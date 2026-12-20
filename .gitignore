@@ -1,0 +1,7 @@
+upstream/
+build/
+Payload/
+*.ipa
+KuroCatIOS/web/
+KuroCatIOS/Assets.xcassets/AppIcon.appiconset/AppIcon1024.png
+.DS_Store

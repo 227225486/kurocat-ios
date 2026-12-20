@@ -1,0 +1,83 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout iOS shell
+        uses: actions/checkout@v4
+
+      - name: Clone upstream KuroCat
+        run: git clone --depth 1 https://github.com/qianyiai/KuroCat upstream
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: upstream/package-lock.json
+
+      - name: Build mobile web frontend
+        working-directory: upstream
+        run: |
+          npm ci --no-audit --no-fund
+          npx vite build --config android/vite.android.config.ts \
+            --outDir "$GITHUB_WORKSPACE/KuroCatIOS/web" --emptyOutDir
+          ls -la "$GITHUB_WORKSPACE/KuroCatIOS/web"
+
+      - name: Prepare app icon from upstream artwork
+        run: |
+          cp upstream/src-tauri/icons/source-artwork.png \
+            KuroCatIOS/Assets.xcassets/AppIcon.appiconset/AppIcon1024.png
+          sips -g pixelWidth -g pixelHeight \
+            KuroCatIOS/Assets.xcassets/AppIcon.appiconset/AppIcon1024.png
+
+      - name: Build unsigned app
+        run: |
+          xcodebuild \
+            -project KuroCatIOS.xcodeproj \
+            -scheme KuroCat \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH=$(find build/Build/Products -maxdepth 2 -name 'KuroCat.app' | head -1)
+          echo "App: $APP_PATH"
+          test -d "$APP_PATH"
+          test -f "$APP_PATH/web/android-web.html"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry KuroCat-5.2.7-unsigned.ipa Payload
+          ls -lh KuroCat-5.2.7-unsigned.ipa
+          shasum -a 256 KuroCat-5.2.7-unsigned.ipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KuroCat-unsigned-ipa
+          path: KuroCat-5.2.7-unsigned.ipa
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v5.2.7-ios
+          name: KuroCat 5.2.7 iOS (unsigned)
+          body: |
+            Unsigned iOS build of KuroCat (upstream qianyiai/KuroCat v5.2.7)
+            wrapped in a WKWebView shell. Sign it yourself before installing
+            (AltStore / SideStore / your own certificate).
+          files: KuroCat-5.2.7-unsigned.ipa
